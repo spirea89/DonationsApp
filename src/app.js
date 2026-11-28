@@ -15,7 +15,7 @@ async function refresh() {
 }
 function openCreate() { $('#event-form .error').textContent = ''; $('#event-dialog').showModal(); }
 $('#new-event').onclick = openCreate;
-$('#organizer').onclick = () => { management = !management; $('#organizer').textContent = management ? 'Start donor mode' : 'Event setup'; render(); };
+$('#organizer').onclick = () => { management = !management; document.body.classList.toggle('donor-mode', !management); $('#organizer').textContent = management ? 'Start donor mode' : 'Event setup'; render(); };
 for (const button of document.querySelectorAll('.close,.cancel')) button.onclick = () => button.closest('dialog').close();
 function addOption(amount = '') {
   const container = $('#create-options'); if (container.children.length >= 6) { toast('You can add up to six amounts.'); return; }

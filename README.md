@@ -25,6 +25,14 @@ Each donor uses the same laptop:
 
 Clicking an amount or showing its QR does not change the budget. Double-clicking Paid or refreshing the page does not count the same donor session twice. Contributions can exceed the goal, but the remaining budget never becomes negative. Paid is a donor’s confirmation; the app does not verify receipt with the bank.
 
+## Delete events or reset the balance
+
+In **Event setup**, the selected event has **Reset balance** and **Delete event** buttons. They are hidden in donor mode.
+
+- **Reset balance** clears recorded donations and the current donor session, restoring the full original budget. Event details and QR images stay saved.
+- **Delete event** removes the event from the active list.
+- Both actions ask for confirmation and show an **Undo** button afterwards, including after a page refresh. Undoing a reset also keeps any new donations recorded since that reset.
+
 ## Where data is saved
 
 Event settings, uploaded QR images and recorded donations are saved in **IndexedDB in this browser on this laptop**. They survive page refreshes and closing/reopening the browser. They are not uploaded to GitHub or a remote backend, and another device or browser will have its own separate data.

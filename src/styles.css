@@ -10,3 +10,4 @@ h1,h2,h3{font-family:"Playfair Display",Georgia,serif;letter-spacing:-.025em!imp
 @media(max-width:680px){.section-heading{display:block}.setup-actions{justify-content:flex-start;margin-top:18px}.setup-actions button,.file-button{font-size:.875rem;padding:.65rem .8rem}.local-note{font-size:.875rem}}
 
 .donor-mode .hero,.donor-mode .explain,.donor-mode footer,.donor-mode .local-note{display:none}.donor-mode .container{padding-top:22px}
+.funding-actions{display:flex;flex-wrap:wrap;gap:8px}.danger{background:#ce1126;border-color:#ce1126;color:white}.danger:hover{background:#a00e1f}.danger-outline{color:#a00e1f;border-color:#dcb9bd}.change-notice{display:flex;gap:16px;align-items:center;justify-content:space-between;background:#f0f3fa;color:#002b7f;border-color:#d6dce7}.change-notice span{flex:1}.change-notice button{white-space:nowrap}.donor-mode #change-notice,.wall #change-notice{display:none}

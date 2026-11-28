@@ -60,3 +60,24 @@ test('a reused donor identifier cannot add the same payment twice even if its pa
   assert.equal(eventTotals(event).count, 1);
   assert.equal(eventTotals(event).remaining, 8500);
 });
+
+test('reset restores the full target while preserving event details and QR images, and can be undone', async () => {
+  const { resetEventBalance, undoEventChange } = await import('../src/local-store.js');
+  let event = makeEvent(); event.donor = { id: crypto.randomUUID(), amount: 1500, paid: false }; event = applyPayment(event, event.donor.id);
+  const paidId = event.donor.id, reset = resetEventBalance(event);
+  assert.deepEqual(eventTotals(reset), { collected: 0, remaining: 10000, count: 0 });
+  assert.equal(reset.donor, null); assert.deepEqual(reset.options, event.options); assert.equal(reset.title, event.title);
+  assert.throws(() => applyPayment(reset, paidId));
+  let next = { ...reset, donor: { id: crypto.randomUUID(), amount: 2000, paid: false } }; next = applyPayment(next, next.donor.id);
+  const restored = undoEventChange(next);
+  assert.deepEqual(eventTotals(restored), { collected: 3500, remaining: 6500, count: 2 });
+});
+test('delete is recoverable and blocks stale donor payments; undo also preserves an earlier reset recovery', async () => {
+  const { resetEventBalance, deleteLocalEvent, undoEventChange } = await import('../src/local-store.js');
+  let event = makeEvent(); event.donor = { id: crypto.randomUUID(), amount: 1000, paid: false }; event = applyPayment(event, event.donor.id);
+  const reset = resetEventBalance(event), deleted = deleteLocalEvent(reset);
+  assert.equal(deleted.deleted, true); assert.throws(() => applyPayment(deleted, crypto.randomUUID()));
+  const restored = undoEventChange(deleted);
+  assert.equal(restored.deleted, false); assert.equal(restored.lastChange.kind, 'reset');
+  assert.equal(eventTotals(undoEventChange(restored)).collected, 1000);
+});

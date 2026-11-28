@@ -23,6 +23,7 @@ export function eventTotals(event) {
   return { collected, remaining: Math.max(0, event.target - collected), count: event.donations.length };
 }
 export function applyPayment(event, donorId, now = new Date().toISOString()) {
+  if (event.deleted) throw new Error('This event has been deleted.');
   if (!event.donor || event.donor.id !== donorId) throw new Error('This donor session has changed. Please choose the amount again.');
   if (event.donor.paid) return event;
   const existing = event.donations.find(donation => donation.id === donorId);
@@ -32,6 +33,24 @@ export function applyPayment(event, donorId, now = new Date().toISOString()) {
   }
   if (!event.options.some(option => option.amount === event.donor.amount)) throw new Error('Please choose one of the available amounts.');
   return { ...event, donor: { ...event.donor, paid: true }, donations: [...event.donations, { id: donorId, amount: event.donor.amount, at: now }] };
+}
+export function resetEventBalance(event) {
+  if (event.deleted) throw new Error('This event has been deleted.');
+  return { ...event, donations: [], donor: null, lastChange: { kind: 'reset', at: Date.now(), donations: event.donations, donor: event.donor } };
+}
+export function deleteLocalEvent(event) {
+  if (event.deleted) throw new Error('This event has already been deleted.');
+  return { ...event, deleted: true, lastChange: { kind: 'delete', at: Date.now(), previous: event.lastChange || null } };
+}
+export function undoEventChange(event) {
+  const change = event.lastChange;
+  if (!change) throw new Error('There is no change to undo.');
+  if (change.kind === 'delete') return { ...event, deleted: false, lastChange: change.previous };
+  // Keep any new donations recorded since the reset instead of overwriting them.
+  const donations = [...change.donations];
+  const ids = new Set(donations.map(donation => donation.id));
+  for (const donation of event.donations) if (!ids.has(donation.id)) { donations.push(donation); ids.add(donation.id); }
+  return { ...event, donations, donor: event.donor || change.donor, lastChange: null };
 }
 export function validateBackup(value) {
   if (value?.format !== 'zina-laptop-backup' || value.version !== 1 || !Array.isArray(value.events) || value.events.length > 500) throw new Error('This is not a valid Zina event backup.');
@@ -67,7 +86,7 @@ export class LaptopStore {
     });
     return this.db;
   }
-  async list() {
+  async all() {
     const db = await this.open();
     return new Promise((resolve, reject) => {
       const transaction = db.transaction('events', 'readonly'), request = transaction.objectStore('events').getAll();
@@ -75,6 +94,13 @@ export class LaptopStore {
       transaction.onerror = () => reject(new Error('Could not read saved events.'));
     });
   }
+  async list() { return (await this.all()).filter(event => !event.deleted); }
+  async latestChange() {
+    return (await this.all()).filter(event => event.lastChange).sort((a, b) => b.lastChange.at - a.lastChange.at)[0] || null;
+  }
+  async reset(id) { return this.update(id, resetEventBalance); }
+  async remove(id) { return this.update(id, deleteLocalEvent); }
+  async undo(id) { return this.update(id, undoEventChange); }
   async create(input) {
     const event = { ...validateLocalEvent(input), id: crypto.randomUUID(), createdAt: new Date().toISOString(), donations: [], donor: null };
     const db = await this.open();
@@ -102,6 +128,7 @@ export class LaptopStore {
   }
   async choose(id, amount, donorId) {
     return this.update(id, event => {
+      if (event.deleted) throw new Error('This event has been deleted.');
       if (event.donor?.paid) throw new Error('Click Next donor before recording another donation.');
       if (event.donor && event.donor.id !== donorId) throw new Error('The donor session changed in another tab. Refresh this page.');
       if (!event.options.some(option => option.amount === amount)) throw new Error('Choose an available amount.');

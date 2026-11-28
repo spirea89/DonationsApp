@@ -4,13 +4,13 @@ const money = amount => new Intl.NumberFormat('de-AT', { style: 'currency', curr
 const dateLabel = value => new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(value + 'T12:00:00'));
 const store = new LaptopStore();
 let events = [], selected = new URLSearchParams(location.search).get('event') || '', toastTimer, optionCounter = 0, busy = false;
-let management = true, shown = '', loaded = '', selectionSequence = 0;
+let management = true, shown = '', loaded = '', selectionSequence = 0, lastChanged = null, pendingAction = null;
 const channel = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('zina-laptop-events') : null;
 const today = new Date(); $('#date').value = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
 function toast(message) { $('#toast').textContent = message; clearTimeout(toastTimer); toastTimer = setTimeout(() => $('#toast').textContent = '', 6000); }
 function notify() { channel?.postMessage('changed'); }
 async function refresh() {
-  try { events = await store.list(); $('#connection-error').hidden = true; render(); }
+  try { [events, lastChanged] = await Promise.all([store.list(), store.latestChange()]); $('#connection-error').hidden = true; render(); }
   catch (error) { $('#connection-error').hidden = false; $('#connection-error').textContent = error.message; $('#content').setAttribute('aria-busy', 'false'); }
 }
 function openCreate() { $('#event-form .error').textContent = ''; $('#event-dialog').showModal(); }
@@ -64,8 +64,40 @@ async function nextDonor() {
   catch (error) { toast(error.message); }
   finally { busy = false; render(); }
 }
+function requestEventAction(kind) {
+  const event = events.find(item => item.id === selected);
+  if (!management || busy || !event) return;
+  pendingAction = { kind, id: event.id };
+  $('#action-title').textContent = kind === 'delete' ? 'Delete event?' : 'Reset balance?';
+  $('#action-description').textContent = kind === 'delete'
+    ? `Remove “${event.title}” and its QR codes and donation records from the event list? You can use Undo afterwards.`
+    : `Clear the recorded donations for “${event.title}” and restore the remaining budget to ${money(event.target)}? The event details and QR codes will stay. You can use Undo afterwards.`;
+  $('#confirm-action').textContent = kind === 'delete' ? 'Delete event' : 'Reset balance';
+  $('#action-error').textContent = ''; $('#action-dialog').showModal();
+}
+$('#confirm-action').onclick = async () => {
+  if (!pendingAction || busy || !management) return;
+  const action = pendingAction; busy = true; $('#confirm-action').disabled = true;
+  try {
+    if (action.kind === 'delete') { await store.remove(action.id); selected = ''; history.replaceState(null, '', location.pathname); }
+    else await store.reset(action.id);
+    shown = ''; loaded = ''; pendingAction = null; $('#action-dialog').close(); notify(); await refresh();
+  } catch (error) { $('#action-error').textContent = error.message; }
+  finally { busy = false; $('#confirm-action').disabled = false; render(); }
+};
+$('#undo-change').onclick = async () => {
+  if (!management || busy || !lastChanged) return;
+  busy = true;
+  try { const event = await store.undo(lastChanged.id); selected = event.id; shown = ''; loaded = ''; history.replaceState(null, '', '?event=' + selected); notify(); await refresh(); toast('Change undone.'); }
+  catch (error) { toast(error.message); }
+  finally { busy = false; render(); }
+};
 function render() {
   $('#content').setAttribute('aria-busy', 'false'); $('#new-event').hidden = !management; $('#backup').hidden = !management; $('#restore-label').hidden = !management;
+  $('#change-notice').hidden = !management || !lastChanged;
+  if (lastChanged) $('#change-message').textContent = lastChanged.lastChange.kind === 'delete'
+    ? `“${lastChanged.title}” was deleted.` : `The balance for “${lastChanged.title}” was reset.`;
+  $('#undo-change').disabled = busy;
   if (!events.length) {
     $('#content').innerHTML = '<div class="empty"><div class="empty-symbol">♡</div><div class="eyebrow" style="margin-top:24px">One laptop. Our whole community.</div><h2>Let’s set up your first event.</h2><p>Give it a name and budget, choose your donation amounts, and upload the matching Erste QR images. No account or API key is needed.</p><button class="primary" id="empty-create">Create event</button></div>';
     $('#empty-create').onclick = openCreate; return;
@@ -74,12 +106,14 @@ function render() {
   const totals = eventTotals(event), donor = event.donor, paid = donor?.paid, amount = donor?.amount;
   const qrKey = donor ? donor.id + ':' + amount : '', qrShown = shown === qrKey && !!donor && !paid;
   const percent = Math.floor(totals.collected / event.target * 100), covered = totals.remaining === 0;
-  $('#content').innerHTML = `<div class="workspace"><aside class="event-list" aria-label="Choose event">${events.map(item => { const total = eventTotals(item); return `<button class="event-card ${item.id === selected ? 'active' : ''}" data-event="${item.id}" aria-pressed="${item.id === selected}"><span class="pill">${total.remaining ? 'Giving, together' : 'Budget covered'}</span><strong>${esc(item.title)}</strong><small>${dateLabel(item.date)}</small><div class="mini-track"><span style="width:${Math.min(100, total.collected / item.target * 100)}%"></span></div><small>${money(total.remaining)} remaining</small></button>`; }).join('')}</aside><article class="board"><div class="board-top"><div><span class="eyebrow">Zina · Community event</span><h2>${esc(event.title)}</h2><p class="muted">${esc(event.description)}</p></div><span class="date">${dateLabel(event.date)}</span></div><div class="board-content"><section class="funding" aria-label="Event budget"><div class="eyebrow">Remaining budget</div><div class="large-number" id="remaining-budget">${money(totals.remaining)}</div><div class="target">still needed toward our ${money(event.target)} event budget</div><div class="track" role="progressbar" aria-label="Budget covered" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.min(100, percent)}"><span style="width:${Math.min(100, percent)}%"></span></div><div class="progress-labels"><strong>${percent}% covered</strong><span>${money(totals.collected)} recorded</span></div><div class="status-box"><div class="status-icon">${covered ? '♡' : '✣'}</div><div><strong>${covered ? 'This gathering is covered.' : 'Every contribution brings us closer.'}</strong><span>${covered ? 'Thank you for making it possible, together.' : money(totals.remaining) + ' more will cover the event budget.'}</span></div></div><div class="stats"><div><strong>${totals.count}</strong><span>donations recorded</span></div><div><strong>${money(totals.collected)}</strong><span>total contributions</span></div></div><p class="report-note">Recorded when a donor clicks Paid on this laptop. Payments are not verified with the bank.</p><div class="funding-actions" style="margin-top:20px"><button id="display-mode">Event display</button></div></section><section class="payment"><div class="payment-inner">${paid ? `<div class="donor-thanks"><div class="empty-symbol">♡</div><h3>Thank you!</h3><p>Your ${money(amount)} contribution is recorded.</p><button class="primary" id="next-donor" ${busy ? 'disabled' : ''}>Next donor</button><small>This payment is saved. Click Next donor to start a new contribution.</small></div>` : `<h3>A little from you.<br>A lot for all of us.</h3><p>Choose your donation amount.</p><div class="amounts" role="group" aria-label="Donation amount">${event.options.map(option => `<button data-amount="${option.amount}" aria-pressed="${amount === option.amount}" ${busy ? 'disabled' : ''}>${money(option.amount)}</button>`).join('')}</div><button id="show-qr" ${!amount || busy ? 'disabled' : ''}>${qrShown ? 'Hide QR' : 'Show QR'}</button><div id="qr-panel" ${qrShown ? '' : 'hidden'}><div class="qr-frame"><img id="qr-image" alt="Uploaded Erste QR for ${money(amount || 0)}"></div><p>Scan in your banking app and send <strong>${money(amount || 0)}</strong>.</p><button class="donate-button" id="paid" ${busy || loaded !== qrKey ? 'disabled' : ''}>${busy ? 'Saving…' : 'Paid'}</button><small>Click Paid only after completing the transfer.</small></div><p class="hint" style="margin-top:16px">Your donation reduces the budget only when you click Paid.</p>`}</div></section></div><div class="board-foot"><span>Saved automatically on this laptop</span><span>No account · No bank connection</span></div></article></div>`;
+  $('#content').innerHTML = `<div class="workspace"><aside class="event-list" aria-label="Choose event">${events.map(item => { const total = eventTotals(item); return `<button class="event-card ${item.id === selected ? 'active' : ''}" data-event="${item.id}" aria-pressed="${item.id === selected}"><span class="pill">${total.remaining ? 'Giving, together' : 'Budget covered'}</span><strong>${esc(item.title)}</strong><small>${dateLabel(item.date)}</small><div class="mini-track"><span style="width:${Math.min(100, total.collected / item.target * 100)}%"></span></div><small>${money(total.remaining)} remaining</small></button>`; }).join('')}</aside><article class="board"><div class="board-top"><div><span class="eyebrow">Zina · Community event</span><h2>${esc(event.title)}</h2><p class="muted">${esc(event.description)}</p></div><span class="date">${dateLabel(event.date)}</span></div><div class="board-content"><section class="funding" aria-label="Event budget"><div class="eyebrow">Remaining budget</div><div class="large-number" id="remaining-budget">${money(totals.remaining)}</div><div class="target">still needed toward our ${money(event.target)} event budget</div><div class="track" role="progressbar" aria-label="Budget covered" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.min(100, percent)}"><span style="width:${Math.min(100, percent)}%"></span></div><div class="progress-labels"><strong>${percent}% covered</strong><span>${money(totals.collected)} recorded</span></div><div class="status-box"><div class="status-icon">${covered ? '♡' : '✣'}</div><div><strong>${covered ? 'This gathering is covered.' : 'Every contribution brings us closer.'}</strong><span>${covered ? 'Thank you for making it possible, together.' : money(totals.remaining) + ' more will cover the event budget.'}</span></div></div><div class="stats"><div><strong>${totals.count}</strong><span>donations recorded</span></div><div><strong>${money(totals.collected)}</strong><span>total contributions</span></div></div><p class="report-note">Recorded when a donor clicks Paid on this laptop. Payments are not verified with the bank.</p><div class="funding-actions" style="margin-top:20px"><button id="display-mode">Event display</button>${management ? `<button id="reset-balance" ${busy || !totals.count ? 'disabled' : ''}>Reset balance</button><button id="delete-event" class="danger-outline" ${busy ? 'disabled' : ''}>Delete event</button>` : ''}</div></section><section class="payment"><div class="payment-inner">${paid ? `<div class="donor-thanks"><div class="empty-symbol">♡</div><h3>Thank you!</h3><p>Your ${money(amount)} contribution is recorded.</p><button class="primary" id="next-donor" ${busy ? 'disabled' : ''}>Next donor</button><small>This payment is saved. Click Next donor to start a new contribution.</small></div>` : `<h3>A little from you.<br>A lot for all of us.</h3><p>Choose your donation amount.</p><div class="amounts" role="group" aria-label="Donation amount">${event.options.map(option => `<button data-amount="${option.amount}" aria-pressed="${amount === option.amount}" ${busy ? 'disabled' : ''}>${money(option.amount)}</button>`).join('')}</div><button id="show-qr" ${!amount || busy ? 'disabled' : ''}>${qrShown ? 'Hide QR' : 'Show QR'}</button><div id="qr-panel" ${qrShown ? '' : 'hidden'}><div class="qr-frame"><img id="qr-image" alt="Uploaded Erste QR for ${money(amount || 0)}"></div><p>Scan in your banking app and send <strong>${money(amount || 0)}</strong>.</p><button class="donate-button" id="paid" ${busy || loaded !== qrKey ? 'disabled' : ''}>${busy ? 'Saving…' : 'Paid'}</button><small>Click Paid only after completing the transfer.</small></div><p class="hint" style="margin-top:16px">Your donation reduces the budget only when you click Paid.</p>`}</div></section></div><div class="board-foot"><span>Saved automatically on this laptop</span><span>No account · No bank connection</span></div></article></div>`;
   for (const button of document.querySelectorAll('[data-event]')) button.onclick = () => { if (busy) return; selected = button.dataset.event; shown = ''; loaded = ''; history.replaceState(null, '', '?event=' + selected); render(); };
   for (const button of document.querySelectorAll('[data-amount]')) button.onclick = () => chooseAmount(Number(button.dataset.amount));
   if ($('#show-qr')) $('#show-qr').onclick = () => { shown = qrShown ? '' : qrKey; loaded = ''; render(); };
   if ($('#paid')) $('#paid').onclick = markPaid;
   if ($('#next-donor')) $('#next-donor').onclick = nextDonor;
+  if ($('#reset-balance')) $('#reset-balance').onclick = () => requestEventAction('reset');
+  if ($('#delete-event')) $('#delete-event').onclick = () => requestEventAction('delete');
   $('#display-mode').onclick = () => document.body.classList.add('wall');
   if (qrShown) {
     const image = $('#qr-image');

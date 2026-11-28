@@ -1,4 +1,4 @@
-# Gather — DonationsApp
+# DonationsApp — Gather
 
 Event fundraising for an Austrian NGO using its Erste bank account. Each event has a EUR budget, an uploaded Erste payment QR image, and its own payment reference. Participant pages show confirmed totals, the amount still needed, and whether the budget is covered. An event display mode works on a projector or shared screen.
 

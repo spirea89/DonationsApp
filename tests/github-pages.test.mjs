@@ -55,3 +55,15 @@ test('organizer QR uploads are committed with metadata under data/ in one non-fo
   assert.equal(update.method, 'PATCH'); assert.equal(update.body.force, false);
   assert.ok(calls.every(call => call.url.startsWith('https://api.github.com/repos/spirea89/DonationsApp/')));
 });
+
+test('the default fetch implementation retains its global browser receiver', async () => {
+  const original = globalThis.fetch;
+  globalThis.fetch = function () {
+    assert.equal(this, globalThis);
+    return Promise.resolve(Response.json({ events: [] }));
+  };
+  try {
+    const store = new GitHubStore(config);
+    assert.deepEqual((await store.api('/api/events')).events, []);
+  } finally { globalThis.fetch = original; }
+});

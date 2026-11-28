@@ -1,6 +1,6 @@
 // GitHub Pages reads public files. Only an organizer's own token may publish files.
 export class GitHubStore {
-  constructor(config, fetcher = fetch) {
+  constructor(config, fetcher = globalThis.fetch.bind(globalThis)) {
     this.config = config; this.fetcher = fetcher; this.catalog = null; this.catalogTime = 0;
     this.pendingCatalog = null; this.newImages = new Map();
   }

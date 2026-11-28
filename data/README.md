@@ -1,7 +1,5 @@
-# Published Zina event data
+# Legacy repository event data
 
-`events.json` holds public event details, EUR budget targets in integer cents, and donation amount options. `qrcodes/<event-id>/<amount-cents>.<extension>` holds each uploaded Erste QR image.
+The current single-laptop donation desk does not read or write this directory. Events, uploaded QR images and donation records are saved in the event laptop's browser using IndexedDB. Use the app's Backup and Restore backup buttons to transfer them.
 
-Organizer uploads use the GitHub Git Data API to commit event metadata and images together. The site’s organizer dialog accepts a GitHub fine-grained personal access token restricted to this repository with Contents read/write permissions. The token is held only in memory for the current page; signing out or reloading clears it. No token belongs in this directory, source code, or the published site.
-
-Only upload payment QR images intended to be public. Do not upload bank statements, login credentials or donor details.
+This directory belongs to the earlier repository-backed implementation. No GitHub access token is needed by the current app.

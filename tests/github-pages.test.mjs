@@ -1,69 +1,62 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Script } from 'node:vm';
-import { GitHubStore } from '../src/github-store.js';
 import { renderPage } from '../scripts/render-page.mjs';
-const config = { storage: 'github', repository: 'spirea89/DonationsApp', home: '/DonationsApp/', sharedApi: 'https://backend.test' };
-const event = { id: 'a2406d45-dd45-49de-8500-5ad0b70bf6bc', title: 'Test event', date: '2026-12-20', target_cents: 10000, options: [1000,1500,2000], confirmed_cents: 0, confirmed_count: 0 };
-test('Pages build includes the Zina styling, repository adapter and correct project base path', async () => {
-  const html = await renderPage(config);
-  assert.equal(/__(?:STYLES|APP|ZINA_LOGO|CONFIG|GITHUB_STORE|HOME_URL)__/.test(html), false);
-  assert.ok(html.includes('href="/DonationsApp/"'));
-  assert.ok(html.includes('class GitHubStore'));
-  assert.ok(html.includes('Payment done'));
+import { euroCents, validateLocalEvent, eventTotals, applyPayment, validateBackup } from '../src/local-store.js';
+const input = { title: 'Zina test event', description: 'Test', date: '2026-12-20', target: '100', options: [10,15,20].map(amount => ({ amount: String(amount), qr: 'data:image/png;base64,aGVsbG8=' })) };
+const makeEvent = () => ({ ...validateLocalEvent(input), id: crypto.randomUUID(), donations: [], donor: null, createdAt: new Date().toISOString() });
+test('the static app builds with local storage and no token, backend or GitHub publishing code', async () => {
+  const html = await renderPage();
+  assert.equal(/__(?:STYLES|APP|ZINA_LOGO|LOCAL_STORE)__/.test(html), false);
+  assert.equal(html.includes('GitHub access token'), false);
+  assert.equal(html.includes('api.github.com'), false);
+  assert.equal(html.includes('grassybrass6'), false);
+  assert.ok(html.includes('class LaptopStore'));
+  assert.ok(html.includes('Next donor'));
+  assert.ok(html.includes('Paid'));
   const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)];
   assert.equal(scripts.length, 1); new Script(scripts[0][1]);
 });
-test('public Pages reads static event data and combines shared totals without a GitHub token', async () => {
-  const requests = [];
-  const store = new GitHubStore(config, async (url, init) => {
-    requests.push({ url, init });
-    return Response.json(url.includes('/totals') ? { totals: [{ event_id: event.id, reported_cents: 1500, reported_count: 1 }] } : { events: [event] });
-  });
-  const result = await store.api('/api/events');
-  assert.equal(result.events[0].collected_cents, 1500);
-  assert.equal(result.events[0].target_cents - result.events[0].collected_cents, 8500);
-  assert.equal(requests[0].url, '/DonationsApp/data/events.json');
-  assert.equal(requests[1].url, 'https://backend.test/api/public/totals');
-  assert.equal(requests.some(request => request.init?.headers?.Authorization), false);
+test('money uses exact cents and donation amounts must be unique and positive', () => {
+  assert.equal(euroCents('10.15'), 1015); assert.equal(euroCents('0.01'), 1);
+  for (const amount of ['0','-5','1.005','1e2','Infinity','']) assert.throws(() => euroCents(amount));
+  assert.throws(() => validateLocalEvent({ ...input, options: [input.options[0], input.options[0]] }));
+  assert.throws(() => validateLocalEvent({ ...input, date: '2026-02-30' }));
 });
-test('organizer QR uploads are committed with metadata under data/ in one non-forced branch update', async () => {
-  const calls = [];
-  const store = new GitHubStore(config, async (url, init) => {
-    calls.push({ url, method: init.method, body: init.body && JSON.parse(init.body), token: init.headers.Authorization });
-    let data;
-    if (url.endsWith('/git/ref/heads/main')) data = { object: { sha: 'old-head' } };
-    else if (url.endsWith('/git/commits/old-head')) data = { tree: { sha: 'base-tree' } };
-    else if (url.includes('/contents/')) data = { content: btoa(JSON.stringify({ version: 1, events: [] })) };
-    else if (url.endsWith('/git/blobs')) data = { sha: 'image-blob' };
-    else if (url.endsWith('/git/trees')) data = { sha: 'new-tree' };
-    else if (url.endsWith('/git/commits')) data = { sha: 'new-head' };
-    else if (url.endsWith('/git/refs/heads/main')) data = { object: { sha: 'new-head' } };
-    else throw new Error('Unexpected GitHub request');
-    return Response.json(data);
-  });
-  const created = await store.api('/api/events', { title: 'Community event', description: 'Test', date: '2026-12-20', target: '100', iban: 'AT611904300234573201', recipient: 'Test NGO', reference: 'TEST-2026', options: [{ amount: '15', qr: 'data:image/png;base64,aGVsbG8=' }] }, 'test-token');
-  assert.ok(created.id);
-  const tree = calls.find(call => call.url.endsWith('/git/trees')).body;
-  assert.equal(tree.base_tree, 'base-tree');
-  assert.ok(tree.tree.some(file => file.path.startsWith('data/qrcodes/' + created.id + '/1500-')));
-  const document = JSON.parse(tree.tree.find(file => file.path === 'data/events.json').content);
-  assert.deepEqual(document.events[0].options, [1500]);
-  assert.ok(document.events[0].qr_files[1500].startsWith('data/qrcodes/'));
-  assert.equal(JSON.stringify(document).includes('test-token'), false);
-  const update = calls.at(-1);
-  assert.equal(update.method, 'PATCH'); assert.equal(update.body.force, false);
-  assert.ok(calls.every(call => call.url.startsWith('https://api.github.com/repos/spirea89/DonationsApp/')));
+test('Paid reduces the budget once, survives serialization and allows a separate next donor', () => {
+  let event = makeEvent(); const firstId = crypto.randomUUID();
+  event.donor = { id: firstId, amount: 1500, paid: false };
+  assert.equal(eventTotals(event).remaining, 10000); // Choosing an amount alone has no effect.
+  event = applyPayment(event, firstId);
+  assert.deepEqual(eventTotals(event), { remaining: 8500, collected: 1500, count: 1 });
+  event = JSON.parse(JSON.stringify(event));
+  event = applyPayment(event, firstId);
+  assert.equal(eventTotals(event).count, 1);
+  const secondId = crypto.randomUUID(); event.donor = { id: secondId, amount: 2000, paid: false };
+  event = applyPayment(event, secondId);
+  assert.deepEqual(eventTotals(event), { remaining: 6500, collected: 3500, count: 2 });
+  assert.throws(() => applyPayment(event, firstId));
+});
+test('overfunding never makes the remaining budget negative', () => {
+  let event = makeEvent(); event.target = 1000; event.donor = { id: crypto.randomUUID(), amount: 2000, paid: false };
+  event = applyPayment(event, event.donor.id);
+  assert.deepEqual(eventTotals(event), { remaining: 0, collected: 2000, count: 1 });
+});
+test('backup validation preserves QR images, paid donor state and counts and rejects duplicate records', () => {
+  let event = makeEvent(); event.donor = { id: crypto.randomUUID(), amount: 1000, paid: false }; event = applyPayment(event, event.donor.id);
+  const backup = { format: 'zina-laptop-backup', version: 1, events: [event] };
+  const restored = validateBackup(JSON.parse(JSON.stringify(backup)))[0];
+  assert.equal(eventTotals(restored).remaining, 9000); assert.equal(restored.donor.paid, true);
+  assert.equal(restored.options[0].qr, input.options[0].qr);
+  assert.throws(() => validateBackup({ ...backup, events: [event, event] }));
+  assert.throws(() => validateBackup({ ...backup, events: [{ ...event, donations: [...event.donations, event.donations[0]] }] }));
 });
 
-test('the default fetch implementation retains its global browser receiver', async () => {
-  const original = globalThis.fetch;
-  globalThis.fetch = function () {
-    assert.equal(this, globalThis);
-    return Promise.resolve(Response.json({ events: [] }));
-  };
-  try {
-    const store = new GitHubStore(config);
-    assert.deepEqual((await store.api('/api/events')).events, []);
-  } finally { globalThis.fetch = original; }
+test('a reused donor identifier cannot add the same payment twice even if its paid flag is reset', () => {
+  let event = makeEvent(); event.donor = { id: crypto.randomUUID(), amount: 1500, paid: false };
+  event = applyPayment(event, event.donor.id);
+  event.donor.paid = false;
+  event = applyPayment(event, event.donor.id);
+  assert.equal(eventTotals(event).count, 1);
+  assert.equal(eventTotals(event).remaining, 8500);
 });

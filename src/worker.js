@@ -70,7 +70,15 @@ const application = {
       if (!url.pathname.startsWith('/api/')) {
         if (request.method !== 'GET') return new Response('Method not allowed', { status: 405 });
         if (url.pathname !== '/' && !/^\/event\/[a-f0-9-]+$/.test(url.pathname)) return new Response('Not found', { status: 404 });
+        if (!env.LOCAL_PREVIEW) {
+          const destination = new URL('https://spirea89.github.io/DonationsApp/');
+          if (url.pathname.startsWith('/event/')) destination.searchParams.set('event', url.pathname.split('/')[2]);
+          return new Response(null, { status: 302, headers: { Location: destination.href, 'Cache-Control': 'no-store' } });
+        }
         return new Response(HTML, { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'self'; form-action 'self'", 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' } });
+      }
+      if (url.pathname === '/api/session' && !env.LOCAL_PREVIEW) {
+        return json({ error: 'Organizer access has moved to https://spirea89.github.io/DonationsApp/ — open that page and enter your GitHub access token there.' }, 409);
       }
       const participantRoute = /^\/api\/(?:public\/)?events\/[a-f0-9-]+\/contributions$/.test(url.pathname) && request.method === 'POST';
       if (request.method !== 'GET') {

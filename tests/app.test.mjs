@@ -41,7 +41,7 @@ test('end-to-end persistence, protected writes, cross-origin rejection, totals a
   } finally { env.DB.close(); }
 });
 test('an unconfigured organizer key cannot authorize writes', async () => {
-  assert.equal((await call({}, '/api/session', {}, '')).status, 401);
+  assert.equal((await call({ LOCAL_PREVIEW: true }, '/api/session', {}, '')).status, 401);
 });
 
 test('organizers publish paired amounts and QR uploads; participants report a chosen amount exactly once', async () => {
@@ -121,4 +121,19 @@ test('GitHub Pages participant confirmations share totals, validate published am
     env.CATALOG_FETCH = async () => { throw new Error('Should not reload the catalog for an idempotent retry'); };
     assert.equal((await call(env, endpoint, report, '', origin)).status, 200);
   } finally { env.DB.close(); }
+});
+
+
+test('the backend sends organizers to GitHub Pages and explains outdated cached logins', async () => {
+  const root = await worker.fetch(new Request('https://backend.test/'), {});
+  assert.equal(root.status, 302);
+  assert.equal(root.headers.get('Location'), 'https://spirea89.github.io/DonationsApp/');
+  const id = crypto.randomUUID();
+  const eventLink = await worker.fetch(new Request('https://backend.test/event/' + id), {});
+  assert.equal(eventLink.headers.get('Location'), 'https://spirea89.github.io/DonationsApp/?event=' + id);
+  const obsoleteLogin = await call({}, '/api/session', {});
+  assert.equal(obsoleteLogin.status, 409);
+  assert.ok((await obsoleteLogin.json()).error.includes('Organizer access has moved'));
+  const local = await worker.fetch(new Request('http://localhost/'), { LOCAL_PREVIEW: true });
+  assert.equal(local.status, 200);
 });

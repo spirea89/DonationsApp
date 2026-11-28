@@ -6,7 +6,7 @@ import './build.mjs';
 const { default: worker } = await import('../dist/server/index.js');
 mkdirSync('.data', { recursive: true });
 if (!existsSync('.dev.vars')) writeFileSync('.dev.vars', JSON.stringify({ ADMIN_TOKEN: randomBytes(32).toString('hex') }, null, 2), { mode: 0o600 });
-const env = { ...JSON.parse(readFileSync('.dev.vars', 'utf8')), DB: database('.data/gather.sqlite') };
+const env = { ...JSON.parse(readFileSync('.dev.vars', 'utf8')), DB: database('.data/gather.sqlite'), LOCAL_PREVIEW: true };
 const server = createServer(async (req, res) => {
   try {
     const chunks = []; let size = 0;

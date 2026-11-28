@@ -10,7 +10,7 @@ const env = { ...JSON.parse(readFileSync('.dev.vars', 'utf8')), DB: database('.d
 const server = createServer(async (req, res) => {
   try {
     const chunks = []; let size = 0;
-    for await (const chunk of req) { size += chunk.length; if (size > 1500000) { res.writeHead(413); res.end('Upload too large'); return; } chunks.push(chunk); }
+    for await (const chunk of req) { size += chunk.length; if (size > 8500000) { res.writeHead(413); res.end('Upload too large'); return; } chunks.push(chunk); }
     const request = new Request(`http://127.0.0.1:${port}${req.url}`, { method: req.method, headers: req.headers, ...(req.method === 'GET' || req.method === 'HEAD' ? {} : { body: Buffer.concat(chunks) }) });
     const response = await worker.fetch(request, env);
     res.writeHead(response.status, Object.fromEntries(response.headers)); res.end(Buffer.from(await response.arrayBuffer()));

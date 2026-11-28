@@ -1,51 +1,56 @@
-# DonationsApp — Gather
+# Zina donations
 
-Event fundraising for an Austrian NGO using its Erste bank account. Each event has a EUR budget, an uploaded Erste payment QR image, and its own payment reference. Participant pages show confirmed totals, the amount still needed, and whether the budget is covered. An event display mode works on a projector or shared screen.
+Public frontend: https://spirea89.github.io/DonationsApp/
 
-## Current payment tracking
+A Zina-branded event donation app using uploaded Erste payment QR images. It does not connect to the NGO bank account or generate payment QR codes.
 
-**Erste is not connected.** Organizers record payments only after checking that they have arrived in the NGO bank account. All participant pages poll the shared database every five seconds. A QR scan or a donor’s claim never increases the total. No payment is initiated by this app.
+## Participant flow
 
-Automatic bank reconciliation is a separate integration. Erste’s Austrian account-information APIs and ErsteConnect are documented at https://developers.erstegroup.com/. Eligibility, account access, consent and available refresh frequency need to be established for the NGO. Do not collect George passwords in this application. A future server-side adapter should match booked EUR credits to the event payment reference, store a bank-provided unique transaction ID, and handle refunds and reversals. The UI must distinguish bank-synced totals from organizer-confirmed totals.
+1. Choose a published amount, such as €10, €15 or €20.
+2. Click **Show QR** to reveal the matching image uploaded by Zina.
+3. Scan it in a banking app, verify the recipient and amount, and send the transfer.
+4. Click **Payment done**. The shared remaining budget decreases by the chosen amount. Other participants see updated totals within five seconds.
 
-## Run locally
+Selecting an amount, viewing a QR image, or scanning it does not count as payment. **Payment done is a participant's own confirmation, not bank verification.** Accidental retries use a stable identifier so they count only once. This does not prevent someone from deliberately making false reports. Keep bank records as the source of truth. The app does not collect donor names or generate donation receipts.
 
-Requires Node.js 22.13 or newer, with `node:sqlite`. No package installation is needed.
+## GitHub storage and organizer uploads
 
-```sh
-npm run dev
-```
+- Event budgets and published amount options: `data/events.json`.
+- Original uploaded QR images: `data/qrcodes/<event-id>/<amount-cents>-<content-hash>.<extension>`.
+- Each organizer publish creates one Git commit containing both event metadata and the QR image files. Concurrent updates use a non-forced branch update to prevent overwriting someone else's work.
+- Every push to `main` triggers `.github/workflows/deploy-pages.yml` to test, build and publish the frontend. Changes may take a few minutes to appear publicly.
 
-Open http://127.0.0.1:3000. The first run creates `.dev.vars` containing a random `ADMIN_TOKEN`. Read that file and paste the value into **Organizer access**. The file and `.data/` are ignored by Git. The organizer key is kept only in the browser’s session storage and is removed when signing out.
+On the GitHub Pages site, **Organizer access** accepts an organizer's own GitHub fine-grained personal access token, restricted to `spirea89/DonationsApp` with **Contents: read and write**. The token is used directly against GitHub, held only in page memory, and cleared by sign-out or reload. It is never committed, sent to participants or sent to the contribution backend. The authenticated account must have write access to the repository. Branch protection can require an alternative publishing workflow.
 
-1. Create an event with the NGO account holder, a valid Austrian IBAN, a EUR target and a unique event reference.
-2. Upload an event-specific payment QR from Erste (PNG/JPEG/WebP, at most 1 MB).
-3. Independently scan and verify the QR matches the account holder, IBAN, reference and intended donation amount. The app validates the image type but does not decode QR contents.
-4. Share the event link. Local links are accessible only on your machine; use a deployed instance for participants.
-5. After confirming a booked payment in the bank, use **Record payment** with its unique bank transaction reference. Duplicate transaction IDs are rejected across all events.
+Use **Create event** to enter the title, date, target budget, actual NGO account holder, valid Austrian IBAN and a unique payment reference. Upload the Erste QR for each amount (PNG, JPEG or WebP, up to 1 MB each, one to six amounts). The app does not decode QR images: independently check that every uploaded code contains the matching amount, recipient, IBAN and reference. **Manage amounts & QR codes** replaces the published choices without erasing contribution records.
 
-Local data persists in `.data/gather.sqlite`. Hosted and local databases are separate. The development server binds to loopback and does not provide production identity headers.
+The repository is public. Event details, recipient information, IBANs and uploaded QR images are public. Never upload bank statements, passwords or donor information. No real bank details or test donation records are seeded by the application.
+
+## Shared contribution backend
+
+GitHub Pages serves static files and cannot accept anonymous database writes. A Cloudflare Worker/D1 backend at `https://donations-app-spirea.grassybrass6.chatgpt.site` stores the shared participant-confirmed totals. The GitHub Pages build's public configuration contains this URL, never credentials.
+
+- `GET /api/public/totals`: aggregate contribution totals only.
+- `POST /api/public/events/:id/contributions`: records a participant confirmation after validating the event and amount against the public GitHub event catalog. Repeating a contribution identifier does not count twice.
+- CORS permits the GitHub Pages origin `https://spirea89.github.io`; organizer-only legacy endpoints still require a separate server-side `ADMIN_TOKEN`.
+- SQL migrations live in `drizzle/`; append migrations instead of editing applied files.
+- Browser storage remembers each participant's pending/completed contribution identifier for retry protection. It does not hold the shared budget database.
+
+Existing legacy server-created events remain in their separate database. They are not automatically copied to GitHub. Do not record the same participant-reported transfer again as a separate organizer-confirmed payment, as that would double-count it. Payment corrections, refunds and bank reconciliation are not implemented.
+
+## Local development and checks
+
+Requires Node.js 22.13 or newer. No package installation is needed.
 
 ```sh
 npm test
+npm run dev
 npm run build
+npm run build:pages
 ```
 
-## Architecture and deployment
+`npm run dev` serves the original server-backed development mode at http://127.0.0.1:3000. It creates an ignored `.dev.vars` organizer key and stores local SQLite data in ignored `.data/`. Local development data is separate from production and is never published.
 
-- Responsive, dependency-free HTML/CSS/JavaScript in `src/index.html`.
-- Cloudflare Worker in `src/worker.js`, compiled with the page into `dist/server/index.js`.
-- Cloudflare D1 binding `DB`; SQL migrations in `drizzle/`. Schema changes require a new migration. Applied migrations must not be edited.
-- Hosting identity in `.openai/hosting.json`. Sites provisions the database and applies packaged migrations.
-- Set the server-side secret `ADMIN_TOKEN` before deployment. Never put it in Git, browser code, or the hosting manifest. Local development and production should use different keys.
-- Writes require the organizer bearer key, with a same-origin browser check. No secret or bank transaction reference is returned by participant endpoints.
-- Totals use integer cents. Event references and bank transaction references are unique. Participant endpoints do not expose donor names or individual payments.
-- Polling errors show a stale-data notice. No fake or seeded donations are included.
+`npm run build:pages` emits the public static artifact in `dist/pages/`, including only the frontend and public `data/` files. `npm run build` emits the contribution Worker at `dist/server/index.js`. `.openai/hosting.json` retains its existing Sites backend identity. The GitHub Pages workflow deploys the frontend only; publish Worker changes separately through the backend's Sites deployment workflow.
 
-The initial Sites deployment is owner-private. Sharing an event URL does not override that access policy. Participant access must be explicitly configured before a real event. A public deployment exposes event titles, dates, descriptions, recipient names, IBANs, references, QR images, contribution counts and aggregate totals; the organizer key still protects writes. Organizer keys should only be shared with trusted operators.
-
-The MVP supports creation and confirmed-payment entry. Event editing, payment corrections, bank imports, automated reconciliation, multi-organizer accounts, donation receipts, and refunds are not yet implemented. Double-check entries before confirming. Keep bank records as the source of truth.
-
-## Checks
-
-The test suite covers amount precision, Austrian IBAN checksums, event/date/image validation, unauthorized and cross-origin writes, shared totals, overfunding, duplicate transaction rejection, missing events, and absence of transaction references in public data. Browser QA should cover creating an event, uploading a QR, recording a payment, display mode and mobile layouts.
+Tests cover exact money amounts, IBAN checksums, organizer authorization, published QR/amount pairing, duplicate confirmation prevention, shared totals, CORS, non-forced GitHub publishing and Pages output syntax. Production deployments start with no events until the organizer publishes real event details and QR files.

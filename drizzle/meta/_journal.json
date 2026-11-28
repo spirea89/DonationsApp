@@ -1,1 +1,27 @@
-{"version":"7","dialect":"sqlite","entries":[{"idx":0,"version":"6","when":1795860000000,"tag":"0000_events","breakpoints":true}]}
+{
+  "version": "7",
+  "dialect": "sqlite",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "6",
+      "when": 1795860000000,
+      "tag": "0000_events",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1795862400000,
+      "tag": "0001_participant_contributions",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1795863000000,
+      "tag": "0002_github_event_contributions",
+      "breakpoints": true
+    }
+  ]
+}
